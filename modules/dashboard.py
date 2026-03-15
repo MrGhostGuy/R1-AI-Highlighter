@@ -84,6 +84,29 @@ body {
 .stat-card .sub { font-size:0.85rem; color:var(--text-secondary); margin-top:0.3rem; }
 .clips-section { margin-top: 2rem; }
 .clips-section h2 { font-family:'Orbitron',sans-serif; font-size:1.4rem; margin-bottom:1rem; border-left:3px solid var(--accent); padding-left:1rem; }
+.clip-video-wrapper {
+    margin-bottom: 12px;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #000;
+}
+.clip-video-wrapper video {
+    width: 100%;
+    max-height: 280px;
+    display: block;
+    background: #000;
+    border-radius: 8px;
+}
+.score-bars {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    margin-top: 10px;
+}
+.score-bar-item { text-align: center; }
+.score-bar-label { font-size: 0.7em; color: #adadb8; margin-bottom: 3px; }
+.score-bar-track { height: 6px; background: #2f2f35; border-radius: 3px; overflow: hidden; }
+.score-bar-fill { height: 100%; border-radius: 3px; background: #bf94ff; }
 .clip-card {
     background: var(--bg-card);
     border: 1px solid rgba(0,240,255,0.1);
@@ -206,49 +229,45 @@ class DashboardGenerator:
         self.config = config
         self.css = FUTURISTIC_CSS
 
-    def generate_clip_html(self, clip):
-        source_badge = "VOICE" if clip.get("source") == "voice_trigger" else "AI"
-        return f"""
-        <div class="clip-card">
-            <div>
-                <div class="clip-title">{clip.get("title","Untitled")}</div>
-                <div class="clip-meta">
-                    {clip.get("start",0):.1f}s - {clip.get("end",0):.1f}s |
-                    Duration: {clip.get("duration",0):.1f}s |
-                    Source: {source_badge} |
-                    Quality: {clip.get("quality_rating","N/A")}
-                </div>
-                <div style="margin-top:0.8rem;">
-                    <a href="/api/v1/clips/{clip.get("clip_id","")}/download" class="btn btn-download">Download</a>
-                    <a href="/api/v1/clips/{clip.get("clip_id","")}/share" class="btn btn-share">Share</a>
-                </div>
-            </div>
-            <div class="clip-score">{clip.get("score",0):.2f}</div>
-        </div>"""
-
-    def generate_dashboard(self, clips=None, stats=None, qr_code="", dashboard_url=""):
-        clips = clips or []
-        stats = stats or {}
-        clips_html = "".join(self.generate_clip_html(c) for c in clips)
-        if not clips_html:
-            clips_html = "<p style=\"color:var(--text-secondary);text-align:center;padding:2rem;\">No clips generated yet. Start by analyzing a VOD.</p>"
-        html = DASHBOARD_HTML.format(
-            css=self.css,
-            status=stats.get("status","idle"),
-            status_text=stats.get("status","IDLE").upper(),
-            total_clips=stats.get("total_clips",0),
-            avg_score=f"{stats.get('avg_score',0):.2f}",
-            vods_processed=stats.get("vods_processed",0),
-            voice_triggers=stats.get("voice_triggers",0),
-            clips_html=clips_html,
-            qr_code=qr_code,
-            dashboard_url=dashboard_url,
-            refresh_interval=self.config.dashboard.auto_refresh_interval if self.config else 5
-        )
+    def generate_clip_html(clip):
+        c = clip
+        cid = c.get("clip_id", "unknown")
+        scores = c.get("scores", {})
+        audio_pct = int(scores.get("audio", 0) * 100)
+        chat_pct = int(scores.get("chat", 0) * 100)
+        visual_pct = int(scores.get("visual", 0) * 100)
+        semantic_pct = int(scores.get("semantic", 0) * 100)
+        quality = c.get("quality", "low")
+        qcolor = "#00c853" if quality == "high" else "#ffd600" if quality == "medium" else "#ff5252"
+        qtxt = "#000" if quality != "low" else "#fff"
+        preview_url = c.get("url", "/api/v1/clips/" + cid + "/preview")
+        stream_url = "/api/v1/clips/" + cid + "/stream"
+        html = '<div class="clip-card">'
+        html += '<div class="clip-video-wrapper">'
+        html += '<video controls preload="metadata" playsinline>'
+        html += '<source src="' + stream_url + '" type="video/mp4">'
+        html += 'Video preview for clip</video></div>'
+        html += '<h3>' + c.get("title", "Untitled") + '</h3>'
+        html += '<p style="color:#adadb8;font-size:0.9em;margin:4px 0;">' + c.get("summary", "") + '</p>'
+        html += '<p style="color:#adadb8;font-size:0.85em;">'
+        html += '<strong>Time:</strong> ' + str(round(c.get("start",0),1)) + 's - '
+        html += str(round(c.get("end",0),1)) + 's (' + str(round(c.get("duration",0),1)) + 's) | '
+        html += '<strong>Source:</strong> ' + c.get("source","ai") + ' | '
+        html += '<span style="padding:2px 8px;border-radius:3px;font-weight:bold;'
+        html += 'background:' + qcolor + ';color:' + qtxt + ';">' + quality.upper() + '</span></p>'
+        html += '<div class="score-bars">'
+        html += '<div class="score-bar-item"><div class="score-bar-label">Audio</div>'
+        html += '<div class="score-bar-track"><div class="score-bar-fill" style="width:' + str(audio_pct) + '%"></div></div></div>'
+        html += '<div class="score-bar-item"><div class="score-bar-label">Chat</div>'
+        html += '<div class="score-bar-track"><div class="score-bar-fill" style="width:' + str(chat_pct) + '%"></div></div></div>'
+        html += '<div class="score-bar-item"><div class="score-bar-label">Visual</div>'
+        html += '<div class="score-bar-track"><div class="score-bar-fill" style="width:' + str(visual_pct) + '%"></div></div></div>'
+        html += '<div class="score-bar-item"><div class="score-bar-label">Semantic</div>'
+        html += '<div class="score-bar-track"><div class="score-bar-fill" style="width:' + str(semantic_pct) + '%"></div></div></div>'
+        html += '</div>'
+        html += '<div style="margin-top:10px;display:flex;gap:8px;align-items:center;">'
+        html += '<span style="font-size:1.1em;font-weight:bold;color:#bf94ff;">Score: ' + str(round(c.get("score",0),3)) + '</span>'
+        html += '<a href="' + preview_url + '" target="_blank" style="margin-left:auto;color:#bf94ff;text-decoration:none;padding:6px 14px;border:1px solid #bf94ff;border-radius:6px;font-size:0.85em;">Full Preview</a>'
+        html += '</div></div>'
         return html
 
-    def save_dashboard(self, html, output_path):
-        os.makedirs(os.path.dirname(output_path), exist_ok=True)
-        with open(output_path, "w", encoding="utf-8") as f:
-            f.write(html)
-        logger.info(f"Dashboard saved to {output_path}")

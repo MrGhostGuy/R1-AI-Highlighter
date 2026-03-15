@@ -1,1 +1,14 @@
 [2026-03-11 00:07:59] [INFO] [root] Logging initialized: level=INFO, file=C:\Users\kency\AI_Highlighter\logs\ai_highlighter.log
+[2026-03-13 21:45:20] [INFO] [root] Logging initialized: level=INFO, file=C:\Users\kency\AI_Highlighter\logs\ai_highlighter.log
+[2026-03-13 21:46:19] [INFO] [root] Logging initialized: level=INFO, file=C:\Users\kency\AI_Highlighter\logs\ai_highlighter.log
+[2026-03-13 21:47:35] [WARNING] [modules.api] No Twitch credentials configured
+[2026-03-13 21:47:36] [INFO] [httpx] HTTP Request: GET https://www.twitch.tv/ghostlegacyx/videos?filter=archives&sort=time "HTTP/1.1 200 OK"
+[2026-03-13 21:48:24] [INFO] [modules.api] Pipeline complete for 2034916277: 3 clips
+[2026-03-14 19:55:28] [INFO] [root] Logging initialized: level=INFO, file=C:\Users\kency\AI_Highlighter\logs\ai_highlighter.log
+[2026-03-14 19:56:29] [INFO] [root] Logging initialized: level=INFO, file=C:\Users\kency\AI_Highlighter\logs\ai_highlighter.log
+[2026-03-14 19:58:23] [INFO] [httpx] HTTP Request: POST https://id.twitch.tv/oauth2/token?client_id=n3jqhzq5ye261vht5g8ptwdky0v784&client_secret=66vj3g2tgnip66bjh2uvigb4nvbxng&grant_type=client_credentials "HTTP/1.1 200 OK"
+[2026-03-14 19:58:23] [INFO] [modules.api] Twitch OAuth token acquired
+[2026-03-14 19:58:23] [INFO] [httpx] HTTP Request: GET https://api.twitch.tv/helix/users?login=ghostlegacyx "HTTP/1.1 200 OK"
+[2026-03-14 19:58:24] [INFO] [httpx] HTTP Request: GET https://api.twitch.tv/helix/videos?user_id=74254945&type=archive&first=20 "HTTP/1.1 200 OK"
+[2026-03-14 19:59:44] [INFO] [modules.api] Pipeline complete for 2716446454: 2 clips
+[2026-03-14 20:35:55] [INFO] [root] Logging initialized: level=INFO, file=C:\Users\kency\AI_Highlighter\logs\ai_highlighter.log

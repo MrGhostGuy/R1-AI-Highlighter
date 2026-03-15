@@ -43,23 +43,36 @@ class ClipConfig:
 
 @dataclass
 class RenderConfig:
-    """Configuration for vertical rendering."""
+    """Configuration for vertical rendering - optimized for TikTok/YouTube Shorts."""
     WIDTH: int = 1080
     HEIGHT: int = 1920
     FPS: int = 30
     CODEC: str = "libx264"
-    CRF: int = 23
-    PRESET: str = "medium"
+    CRF: int = 16
+    PRESET: str = "slow"
     AUDIO_CODEC: str = "aac"
+    VIDEO_BITRATE: str = "8M"
+    AUDIO_BITRATE: str = "192k"
+    PROFILE: str = "high"
+    LEVEL: str = "4.2"
+    PIX_FMT: str = "yuv420p"
     aspect_ratio: str = "9:16"
-    caption_font: str = "Arial-Bold"
-    caption_fontsize: int = 48
-    caption_color: str = "white"
+    caption_font: str = "Arial Bold"
+    caption_fontsize: int = 58
+    caption_color: str = "&H00FFFFFF"
+    caption_outline_color: str = "&H00000000"
+    caption_shadow_color: str = "&H80000000"
+    caption_outline_width: int = 3
+    caption_shadow_depth: float = 1.5
     caption_shadow: bool = True
+    caption_max_chars: int = 28
     caption_max_lines: int = 2
+    caption_spacing: float = 0.5
+    caption_margin_v: int = 350
     facecam_position: str = "top"
     gameplay_position: str = "middle"
     caption_position: str = "bottom"
+                                                                                                                        
 
 @dataclass
 class APIConfig:

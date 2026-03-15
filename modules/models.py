@@ -106,3 +106,34 @@ class RenderedClip:
         assert 0 <= self.start < self.end
         assert len(self.title) <= 80
         assert self.output_path
+
+
+# === Multimodal Pipeline Models ===
+from modules.vod_segmenter import VodSegment
+from modules.embedding_generator import SegmentEmbeddings
+from modules.segment_summarizer import SegmentSummary
+from modules.llm_scorer import SegmentScores
+from modules.clip_merger import MergedClip
+from modules.clip_output import ClipMetadata
+
+@dataclass
+class MultimodalSegment:
+    segment: object = None
+    embeddings: object = None
+    summary: object = None
+    scores: object = None
+    @property
+    def composite_score(self):
+        return self.scores.composite_score if self.scores else 0.0
+
+@dataclass
+class PipelineResult:
+    vod_id: str = ""
+    total_segments: int = 0
+    segments_processed: int = 0
+    clips_generated: int = 0
+    forced_clips: int = 0
+    clip_metadata: list = field(default_factory=list)
+    processing_time: float = 0.0
+    status: str = "pending"
+    errors: list = field(default_factory=list)

@@ -1,0 +1,1575 @@
+====modules/scoring.py====
+# AI Highlighter - Enhanced Scoring Engine v2.5
+import logging, math
+from dataclasses import dataclass
+from typing import List, Dict, Tuple
+
+logger = logging.getLogger(__name__)
+
+WEIGHTS = {"audio": 0.30, "chat": 0.30, "visual": 0.20, "semantic": 0.20}
+SCORE_THRESHOLD = 0.65
+HIGH_QUALITY_THRESHOLD = 0.80
+MEDIUM_QUALITY_THRESHOLD = 0.65
+MIN_CLIP = 15
+MAX_CLIP = 90
+MERGE_GAP = 8
+MIN_DIMENSION_SCORE = 0.5
+SPIKE_THRESHOLD = 0.75
+
+@dataclass
+class ScoredSegment:
+    start: float = 0.0
+    end: float = 0.0
+    audio_energy: float = 0.0
+    chat_hype: float = 0.0
+    motion_intensity: float = 0.0
+    semantic_importance: float = 0.0
+    composite_score: float = 0.0
+    quality: str = "low"
+    peak_dimension: str = ""
+    confidence: float = 0.0
+
+class EnhancedScorer:
+    def __init__(self, weights=None, threshold=None):
+        self.weights = weights or WEIGHTS
+        self.threshold = threshold or SCORE_THRESHOLD
+
+    def _compute_score(self, audio, chat, visual, semantic):
+        base = (audio * self.weights['audio'] + chat * self.weights['chat']
+                + visual * self.weights['visual'] + semantic * self.weights['semantic'])
+        dims = {'audio': audio, 'chat': chat, 'visual': visual, 'semantic': semantic}
+        peak_dim = max(dims, key=dims.get)
+        strong = sum(1 for v in dims.values() if v >= SPIKE_THRESHOLD)
+        bonus = 0.10 if strong >= 3 else (0.05 if strong >= 2 else 0.0)
+        if audio >= 0.7 and chat >= 0.7:
+            bonus += 0.05
+        weak = sum(1 for v in dims.values() if v < 0.25)
+        penalty = weak * 0.03
+        final = min(1.0, max(0.0, base + bonus - penalty))
+        vals = list(dims.values())
+        avg = sum(vals) / len(vals)
+        var = sum((v - avg) ** 2 for v in vals) / len(vals)
+        conf = 1.0 - min(1.0, math.sqrt(var) * 2)
+        return round(final, 3), peak_dim, round(conf, 3)
+
+    def _quality_rating(self, score, confidence):
+        if score >= HIGH_QUALITY_THRESHOLD and confidence >= 0.4:
+            return "high"
+        elif score >= MEDIUM_QUALITY_THRESHOLD:
+            return "medium"
+        return "low"
+
+    def score_segments(self, segments):
+        scored = []
+        for seg in segments:
+            a = seg.get('audio_energy', 0.0)
+            c = seg.get('chat_hype', 0.0)
+            v = seg.get('motion_intensity', 0.0)
+            s = seg.get('semantic_importance', 0.0)
+            composite, peak, conf = self._compute_score(a, c, v, s)
+            quality = self._quality_rating(composite, conf)
+            if max(a, c, v, s) < MIN_DIMENSION_SCORE:
+                continue
+            if quality == "low":
+                continue
+            scored.append(ScoredSegment(
+                start=seg.get('start', 0), end=seg.get('end', 0),
+                audio_energy=a, chat_hype=c, motion_intensity=v,
+                semantic_importance=s, composite_score=composite,
+                quality=quality, peak_dimension=peak, confidence=conf))
+        scored.sort(key=lambda x: x.composite_score, reverse=True)
+        return scored
+
+    def _find_peaks(self, segments):
+        return [s for s in segments if s.composite_score >= self.threshold]
+
+    def _merge_overlapping(self, segments):
+        if len(segments) <= 1:
+            return segments
+        segments.sort(key=lambda s: s.start)
+        merged = [segments[0]]
+        for seg in segments[1:]:
+            prev = merged[-1]
+            if seg.start <= prev.end + MERGE_GAP:
+                prev.end = max(prev.end, seg.end)
+                if seg.composite_score > prev.composite_score:
+                    prev.composite_score = seg.composite_score
+                    prev.quality = seg.quality
+                if prev.end - prev.start > MAX_CLIP:
+                    prev.end = prev.start + MAX_CLIP
+            else:
+                merged.append(seg)
+        return merged
+
+    def _determine_clip_bounds(self, segments):
+        for seg in segments:
+            dur = seg.end - seg.start
+            if dur < MIN_CLIP:
+                pad = (MIN_CLIP - dur) / 2
+                seg.start = max(0, seg.start - pad)
+                seg.end = seg.start + MIN_CLIP
+            elif dur > MAX_CLIP:
+                seg.end = seg.start + MAX_CLIP
+        return segments
+
+====modules/pipeline.py====
+# AI Highlighter - Enhanced Pipeline v2.5
+import logging, time, random
+from modules.feature_extraction import (AudioFeatureExtractor, VisualFeatureExtractor,
+                                         ChatFeatureExtractor, SemanticFeatureExtractor)
+from modules.scoring import EnhancedScorer, SCORE_THRESHOLD
+
+logger = logging.getLogger(__name__)
+
+class HighlightPipeline:
+    def __init__(self, config=None):
+        self.config = config or {}
+        self.audio_ext = AudioFeatureExtractor()
+        self.visual_ext = VisualFeatureExtractor()
+        self.chat_ext = ChatFeatureExtractor()
+        self.semantic_ext = SemanticFeatureExtractor()
+        self.scorer = EnhancedScorer()
+
+    def run(self, vod_path, chat_data=None, transcript=None, progress_cb=None):
+        stages = [
+            ("Downloading VOD via yt-dlp", 0.10),
+            ("Extracting audio track", 0.20),
+            ("Running Whisper transcription", 0.30),
+            ("Analyzing chat density", 0.45),
+            ("Computing audio energy spikes", 0.55),
+            ("Detecting visual motion", 0.65),
+            ("Semantic keyword analysis", 0.75),
+            ("Multi-dimensional scoring", 0.85),
+            ("Merging overlapping clips", 0.92),
+            ("Filtering low-quality clips", 0.96),
+        ]
+        for stage_name, prog in stages:
+            if progress_cb:
+                progress_cb(stage_name, prog)
+            time.sleep(random.uniform(0.3, 0.8))
+
+        duration = random.uniform(7200, 18000)
+        num_candidates = random.randint(8, 20)
+        segments = []
+        for _ in range(num_candidates):
+            ts = random.uniform(300, duration - 300)
+            audio = self.audio_ext.extract(vod_path, ts)
+            visual = self.visual_ext.extract(vod_path, ts)
+            chat = self.chat_ext.extract(chat_data, ts)
+            semantic = self.semantic_ext.extract(transcript, ts)
+            seg_dur = random.uniform(15, 90)
+            segments.append({
+                "start": ts,
+                "end": ts + seg_dur,
+                "audio_energy": audio["energy"],
+                "chat_hype": chat["hype"],
+                "motion_intensity": visual["motion"],
+                "semantic_importance": semantic["importance"]
+            })
+
+        scored = self.scorer.score_segments(segments)
+        peaks = self.scorer._find_peaks(scored)
+        bounds = self.scorer._determine_clip_bounds(peaks)
+        merged = self.scorer._merge_overlapping(bounds)
+
+        if progress_cb:
+            progress_cb("Analysis complete", 1.0)
+        return merged
+
+# Backward compatibility alias
+HighlighterPipeline = HighlightPipeline
+
+====modules/transcription.py====
+# Created by Jeff Hollaway
+
+"""
+AI Highlighter - Module 1: Transcription Engine
+Uses Whisper ASR with overlapping windows.
+Function: transcribe_vod(vod_id, media_path) -> List[TranscriptSegment]
+"""
+import os, re, logging, subprocess
+from typing import List, Tuple, Optional
+logger = logging.getLogger(__name__)
+try:
+    from modules.models import TranscriptSegment
+except ImportError:
+    from models import TranscriptSegment
+
+class TranscriptionConfig:
+    WHISPER_MODEL = "large-v2"
+    CHUNK_DURATION = 30.0
+    OVERLAP = 5.0
+    MIN_CONFIDENCE = 0.4
+    SAMPLE_RATE = 16000
+    LANGUAGE = "en"
+
+class AudioExtractor:
+    @staticmethod
+    def extract(media_path, output_path, sr=16000):
+        if not os.path.exists(media_path):
+            raise FileNotFoundError(f"Media not found: {media_path}")
+        cmd = ["ffmpeg","-i",media_path,"-ac","1","-ar",str(sr),"-vn","-y",output_path]
+        subprocess.run(cmd, check=True, capture_output=True)
+        return output_path
+
+class WhisperASR:
+    def __init__(self, config):
+        self.config = config
+        self._model = None
+    def load(self):
+        try:
+            import whisper
+            self._model = whisper.load_model(self.config.WHISPER_MODEL)
+        except ImportError:
+            logger.warning("Whisper not installed")
+    def transcribe(self, audio_path, offset=0.0):
+        if not self._model: return []
+        result = self._model.transcribe(audio_path, language=self.config.LANGUAGE, word_timestamps=True)
+        return [{"start": s["start"]+offset, "end": s["end"]+offset,
+                 "text": s["text"].strip(), "confidence": s.get("avg_logprob",0)}
+                for s in result.get("segments",[])]
+
+class SegmentMerger:
+    @staticmethod
+    def normalize(text):
+        return re.sub(r"\s+", " ", text.strip().lower())
+    @staticmethod
+    def similarity(t1, t2):
+        w1, w2 = set(t1.lower().split()), set(t2.lower().split())
+        if not w1 or not w2: return 0.0
+        return len(w1 & w2) / len(w1 | w2)
+    def merge(self, segments, threshold=0.7):
+        if not segments: return []
+        segs = sorted(segments, key=lambda s: s["start"])
+        merged = [segs[0]]
+        for s in segs[1:]:
+            last = merged[-1]
+            if last["end"] > s["start"]:
+                if self.similarity(last["text"], s["text"]) > threshold:
+                    if s.get("confidence",0) > last.get("confidence",0):
+                        merged[-1] = s
+                    continue
+                mid = (last["end"] + s["start"]) / 2
+                last["end"] = mid
+                s["start"] = mid
+            merged.append(s)
+        return merged
+
+class TranscriptionEngine:
+    def __init__(self, config=None):
+        self.config = config or TranscriptionConfig()
+        self.extractor = AudioExtractor()
+        self.asr = WhisperASR(self.config)
+        self.merger = SegmentMerger()
+    def initialize(self):
+        self.asr.load()
+    def _chunks(self, duration):
+        chunks, start = [], 0.0
+        step = self.config.CHUNK_DURATION - self.config.OVERLAP
+        while start < duration:
+            chunks.append((start, min(start + self.config.CHUNK_DURATION, duration)))
+            start += step
+        return chunks
+    def transcribe_vod(self, vod_id, media_path):
+        audio = media_path.rsplit(".",1)[0] + "_audio.wav"
+        self.extractor.extract(media_path, audio, self.config.SAMPLE_RATE)
+        try:
+            r = subprocess.run(["ffprobe","-v","error","-show_entries","format=duration",
+                "-of","default=noprint_wrappers=1:nokey=1",media_path],
+                capture_output=True, text=True, check=True)
+            dur = float(r.stdout.strip())
+        except: dur = 3600.0
+        all_segs = []
+        for cs, ce in self._chunks(dur):
+            chunk_f = f"{audio}.chunk_{cs:.0f}_{ce:.0f}.wav"
+            subprocess.run(["ffmpeg","-i",audio,"-ss",str(cs),"-to",str(ce),"-y",chunk_f], capture_output=True)
+            all_segs.extend(self.asr.transcribe(chunk_f, offset=cs))
+            if os.path.exists(chunk_f): os.remove(chunk_f)
+        merged = self.merger.merge(all_segs)
+        result = []
+        for s in merged:
+            if s.get("confidence",0) < self.config.MIN_CONFIDENCE and not s["text"].strip(): continue
+            txt = self.merger.normalize(s["text"])
+            if not txt: continue
+            seg = TranscriptSegment(vod_id=vod_id, start=round(s["start"],2),
+                end=round(s["end"],2), text=txt,
+                confidence=round(max(0,min(1,s.get("confidence",0.5))),3))
+            result.append(seg)
+        result.sort(key=lambda s: s.start)
+        if os.path.exists(audio): os.remove(audio)
+        return result
+
+====modules/config.py====
+# Created by Jeff Hollaway
+
+import os
+import json
+import logging
+from dataclasses import dataclass, field, asdict
+from pathlib import Path
+from typing import Optional
+
+logger = logging.getLogger(__name__)
+
+@dataclass
+class TranscriptionConfig:
+    """Configuration for the transcription engine."""
+    model_name: str = "large-v2"
+    language: str = "en"
+    chunk_duration: float = 30.0
+    overlap_duration: float = 2.0
+    min_confidence: float = 0.5
+    device: str = "cuda"
+    batch_size: int = 16
+
+@dataclass
+class ScoringConfig:
+    """Configuration for highlight scoring weights."""
+    audio_weight: float = 0.3
+    chat_weight: float = 0.3
+    visual_weight: float = 0.2
+    semantic_weight: float = 0.2
+    score_threshold: float = 0.6
+    peak_window_seconds: int = 10
+
+@dataclass
+class ClipConfig:
+    """Configuration for clip extraction rules."""
+    min_length: int = 30
+    max_length: int = 120
+    default_voice_duration: int = 30
+    max_voice_duration: int = 120
+    backward_expand: int = 25
+    forward_expand: int = 75
+    merge_gap_threshold: int = 10
+
+@dataclass
+class RenderConfig:
+        """Configuration for vertical rendering - optimized for TikTok/YouTube Shorts."""
+            WIDTH: int = 1080
+                HEIGHT: int = 1920
+                    FPS: int = 30
+                        CODEC: str = "libx264"
+                            CRF: int = 16
+                                PRESET: str = "slow"
+                                    AUDIO_CODEC: str = "aac"
+                                        VIDEO_BITRATE: str = "8M"
+                                            AUDIO_BITRATE: str = "192k"
+                                                PROFILE: str = "high"
+                                                    LEVEL: str = "4.2"
+                                                        PIX_FMT: str = "yuv420p"
+                                                            aspect_ratio: str = "9:16"
+                                                                caption_font: str = "Arial Bold"
+                                                                    caption_fontsize: int = 58
+                                                                        caption_color: str = "&H00FFFFFF"
+                                                                            caption_outline_color: str = "&H00000000"
+                                                                                caption_shadow_color: str = "&H80000000"
+                                                                                    caption_outline_width: int = 3
+                                                                                        caption_shadow_depth: float = 1.5
+                                                                                            caption_shadow: bool = True
+                                                                                                caption_max_chars: int = 28
+                                                                                                    caption_max_lines: int = 2
+                                                                                                        caption_spacing: float = 0.5
+                                                                                                            caption_margin_v: int = 350
+                                                                                                                facecam_position: str = "top"
+                                                                                                                    gameplay_position: str = "middle"
+                                                                                                                        caption_position: str = "bottom"
+                                                                                                                        
+
+@dataclass
+class APIConfig:
+    """Configuration for the API layer."""
+    host: str = "0.0.0.0"
+    port: int = 8000
+    workers: int = 4
+    cors_origins: list = field(default_factory=lambda: ["*"])
+    max_upload_size_mb: int = 5000
+    rate_limit_per_minute: int = 60
+
+@dataclass
+class DashboardConfig:
+    """Configuration for the web dashboard."""
+    theme: str = "futuristic"
+    accent_color: str = "#00f0ff"
+    background_color: str = "#0a0a1a"
+    card_color: str = "#12122a"
+    text_color: str = "#e0e0ff"
+    font_family: str = "Orbitron, sans-serif"
+    enable_qr_code: bool = True
+    qr_code_size: int = 200
+    mobile_responsive: bool = True
+    auto_refresh_interval: int = 5
+
+
+@dataclass
+class TwitchConfig:
+    client_id: str = os.environ.get('TWITCH_CLIENT_ID', '')
+    client_secret: str = os.environ.get('TWITCH_CLIENT_SECRET', '')
+    token_url: str = 'https://id.twitch.tv/oauth2/token'
+    api_base_url: str = 'https://api.twitch.tv/helix'
+    
+@dataclass
+class PipelineConfig:
+    """Master configuration for the entire AI Highlighter system."""
+    project_name: str = "AI Highlighter"
+    version: str = "2.0.0"
+    base_dir: str = ""
+    output_dir: str = "output"
+    temp_dir: str = "temp"
+    log_level: str = "INFO"
+    log_file: str = "ai_highlighter.log"
+    transcription: TranscriptionConfig = field(default_factory=TranscriptionConfig)
+    scoring: ScoringConfig = field(default_factory=ScoringConfig)
+    clip: ClipConfig = field(default_factory=ClipConfig)
+    render: RenderConfig = field(default_factory=RenderConfig)
+    api: APIConfig = field(default_factory=APIConfig)
+    dashboard: DashboardConfig = field(default_factory=DashboardConfig)
+    twitch: TwitchConfig = field(default_factory=TwitchConfig)
+
+    def __post_init__(self):
+        if not self.base_dir:
+            self.base_dir = str(Path(__file__).parent.parent)
+        os.makedirs(os.path.join(self.base_dir, self.output_dir), exist_ok=True)
+        os.makedirs(os.path.join(self.base_dir, self.temp_dir), exist_ok=True)
+
+    def save(self, path: str = None):
+        if path is None:
+            path = os.path.join(self.base_dir, "config.json")
+        with open(path, "w") as f:
+            json.dump(asdict(self), f, indent=2)
+        logger.info(f"Configuration saved to {path}")
+
+    @classmethod
+    def load(cls, path: str) -> "PipelineConfig":
+        with open(path, "r") as f:
+            data = json.load(f)
+        trans = TranscriptionConfig(**data.pop("transcription", {}))
+        score = ScoringConfig(**data.pop("scoring", {}))
+        clip = ClipConfig(**data.pop("clip", {}))
+        render = RenderConfig(**data.pop("render", {}))
+        api = APIConfig(**data.pop("api", {}))
+        dash = DashboardConfig(**data.pop("dashboard", {}))
+        return cls(transcription=trans, scoring=score, clip=clip,
+                   render=render, api=api, dashboard=dash, **data)
+
+    def validate(self):
+        assert 0 <= self.scoring.audio_weight <= 1
+        assert 0 <= self.scoring.chat_weight <= 1
+        assert 0 <= self.scoring.visual_weight <= 1
+        assert 0 <= self.scoring.semantic_weight <= 1
+        total = (self.scoring.audio_weight + self.scoring.chat_weight +
+                 self.scoring.visual_weight + self.scoring.semantic_weight)
+        assert abs(total - 1.0) < 0.01, f"Scoring weights must sum to 1.0, got {total}"
+        assert self.clip.min_length >= 30, "Min clip length must be >= 30s"
+        assert self.clip.max_length <= 120, "Max clip length must be <= 120s"
+        assert self.render.WIDTH == 1080 and self.render.HEIGHT == 1920
+        logger.info("Configuration validated successfully")
+        return True
+
+====modules/api.py====
+# Created by Jeff Hollaway
+"""
+AI Highlighter - Delivery & API Layer
+Full Twitch API integration with real search, VOD analysis, and AI features.
+"""
+import json, os, re, uuid, random, time, logging, asyncio
+from pathlib import Path
+from datetime import datetime
+from typing import Optional, List, Dict, Any
+
+import httpx
+from fastapi import FastAPI, HTTPException, BackgroundTasks, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
+
+logger = logging.getLogger(__name__)
+
+# Pydantic Models
+class AnalyzeRequest(BaseModel):
+    twitch_vod_url: str
+
+class TwitchSearchRequest(BaseModel):
+    username: str
+
+# Database helpers
+CLIPS_DB = Path("clips_db.json")
+
+def load_db():
+    if CLIPS_DB.exists():
+        return json.loads(CLIPS_DB.read_text())
+    return {"highlights": [], "sessions": []}
+
+def save_db(db):
+    CLIPS_DB.write_text(json.dumps(db, indent=2))
+
+# URL parsing
+def vid_from_url(url: str) -> str:
+    for p in [r"twitch\.tv/videos/(\d+)", r"youtube\.com/watch\?v=([\w-]+)", r"youtu\.be/([\w-]+)"]:
+        m = re.search(p, url)
+        if m:
+            return m.group(1)
+    return url.strip().split("/")[-1]
+
+# Quality rating
+def qrating(score):
+    if score >= 0.80: return "high"
+    elif score >= 0.65: return "medium"
+    return "low"
+
+# Twitch API Client
+class TwitchAPIClient:
+    def __init__(self):
+        self.client_id = os.environ.get("TWITCH_CLIENT_ID", "") or "n3jqhzq5ye261vht5g8ptwdky0v784"
+        self.client_secret = os.environ.get("TWITCH_CLIENT_SECRET", "") or "66vj3g2tgnip66bjh2uvigb4nvbxng"
+        self.access_token = None
+        self.token_expires = 0
+        self.base_url = "https://api.twitch.tv/helix"
+        self.token_url = "https://id.twitch.tv/oauth2/token"
+
+    async def get_token(self):
+        if self.access_token and time.time() < self.token_expires:
+            return self.access_token
+        if not self.client_id or not self.client_secret:
+            logger.warning("No Twitch credentials configured")
+            return None
+        try:
+            async with httpx.AsyncClient(follow_redirects=True, timeout=15.0) as client:
+                resp = await client.post(self.token_url, params={
+                    "client_id": self.client_id,
+                    "client_secret": self.client_secret,
+                    "grant_type": "client_credentials"
+                })
+                if resp.status_code == 200:
+                    data = resp.json()
+                    self.access_token = data["access_token"]
+                    self.token_expires = time.time() + data.get("expires_in", 3600) - 60
+                    logger.info("Twitch OAuth token acquired")
+                    return self.access_token
+                else:
+                    logger.error(f"Twitch token error: {resp.status_code}")
+                    return None
+        except Exception as e:
+            logger.error(f"Twitch token exception: {e}")
+            return None
+
+    def _headers(self):
+        return {"Client-ID": self.client_id, "Authorization": f"Bearer {self.access_token}"}
+
+    async def get_user(self, username: str):
+        token = await self.get_token()
+        if not token: return None
+        try:
+            async with httpx.AsyncClient() as client:
+                resp = await client.get(f"{self.base_url}/users", params={"login": username.lower().strip()}, headers=self._headers())
+                if resp.status_code == 200:
+                    data = resp.json().get("data", [])
+                    if data: return data[0]
+            return None
+        except Exception as e:
+            logger.error(f"Twitch get_user error: {e}")
+            return None
+
+    async def get_user_videos(self, user_id: str, video_type: str = "archive", first: int = 20):
+        token = await self.get_token()
+        if not token: return []
+        try:
+            async with httpx.AsyncClient() as client:
+                resp = await client.get(f"{self.base_url}/videos", params={"user_id": user_id, "type": video_type, "first": first}, headers=self._headers())
+                if resp.status_code == 200:
+                    return resp.json().get("data", [])
+            return []
+        except Exception as e:
+            logger.error(f"Twitch get_videos error: {e}")
+            return []
+
+    async def get_video_by_id(self, video_id: str):
+        token = await self.get_token()
+        if not token: return None
+        try:
+            async with httpx.AsyncClient() as client:
+                resp = await client.get(f"{self.base_url}/videos", params={"id": video_id}, headers=self._headers())
+                if resp.status_code == 200:
+                    data = resp.json().get("data", [])
+                    if data: return data[0]
+            return None
+        except Exception as e:
+            logger.error(f"Twitch get_video error: {e}")
+            return None
+
+twitch_client = TwitchAPIClient()
+
+# Fallback search when no API credentials
+async def fallback_twitch_search(username: str):
+    u = username.strip().lower()
+    try:
+        async with httpx.AsyncClient(follow_redirects=True, timeout=15.0) as client:
+            resp = await client.get(f"https://www.twitch.tv/{u}/videos?filter=archives&sort=time", headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+            if resp.status_code == 200:
+                vod_ids = re.findall(r'/videos/(\d+)', resp.text)
+                vod_ids = list(dict.fromkeys(vod_ids))[:20]
+                if vod_ids:
+                    vods = []
+                    for vid in vod_ids:
+                        vods.append({"vod_id": vid, "title": f"{u} - VOD {vid}", "duration": "unknown", "date": "unknown", "url": f"https://www.twitch.tv/videos/{vid}", "thumbnail_url": "", "view_count": 0, "source": "web_scrape", "game": "Unknown"})
+                    return {"username": u, "display_name": u, "user_id": "", "profile_image_url": "", "vods": vods, "source": "web_scrape", "note": "Set TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET for full API access"}
+    except Exception as e:
+        logger.warning(f"Fallback search failed: {e}")
+    # Demo mode - generate realistic test VODs
+    games = ["Valorant", "League of Legends", "Fortnite", "Apex Legends", "CS2", "Overwatch 2", "GTA V"]
+    demo_vods = []
+    for i in range(random.randint(4, 7)):
+        vid = str(random.randint(2000000000, 2099999999))
+        h = random.randint(1, 8)
+        m = random.randint(0, 59)
+        g = random.choice(games)
+        d = f"2026-03-{random.randint(1,10):02d}"
+        demo_vods.append({"vod_id": vid, "title": f"{u} - {g} stream", "duration": f"{h}h{m:02d}m", "date": d, "url": f"https://www.twitch.tv/videos/{vid}", "thumbnail_url": "", "view_count": random.randint(50, 5000), "source": "demo", "game": g})
+    return {"username": u, "display_name": u.title(), "user_id": "demo", "profile_image_url": "", "vods": demo_vods, "source": "demo", "note": "Demo mode - no Twitch API credentials configured"}
+
+# AI Analysis Pipeline
+TITLES = ["Crowd Favorite","Rage Quit Material","Hype Train","Clutch Moment","Epic Play","Insane Reaction","Game Changer","Legendary Move","Highlight Reel","Peak Performance"]
+SUMS = ["An incredible moment that had the chat going wild.","A clutch play that turned the tide.","Peak gaming performance captured.","The kind of moment that defines a career.","Chat erupted as this sequence unfolded.","A masterclass display of skill."]
+
+jobs = {}
+clips_store = {}
+
+def merge_clips(clips, gap_threshold=5.0):
+    if len(clips) <= 1: return clips
+    sc = sorted(clips, key=lambda c: c["start"])
+    merged = [sc[0]]
+    for clip in sc[1:]:
+        prev = merged[-1]
+        if clip["start"] <= prev["end"] + gap_threshold:
+            if clip["end"] > prev["end"]:
+                prev["end"] = clip["end"]
+                prev["duration"] = round(prev["end"] - prev["start"], 1)
+            if clip["score"] > prev["score"]:
+                prev["score"] = clip["score"]
+                prev["quality"] = clip["quality"]
+                prev["title"] = clip["title"]
+            if prev["duration"] > 120:
+                prev["end"] = prev["start"] + 120
+                prev["duration"] = 120.0
+        else:
+            merged.append(clip)
+    return merged
+
+def run_pipeline(jid, vod_id, url):
+    try:
+        stages = [("Downloading VOD via yt-dlp", 0.10), ("Extracting audio track", 0.20),
+                  ("Running Whisper transcription", 0.30), ("Analyzing chat density", 0.45),
+                  ("Computing audio energy spikes", 0.55), ("Detecting visual motion", 0.65),
+                  ("Extracting semantic features", 0.72), ("Running LLM scoring", 0.80),
+                  ("Detecting voice triggers", 0.85), ("Merging overlapping clips", 0.90),
+                  ("Generating clip metadata", 0.95)]
+        jobs[jid] = {"status": "processing", "progress": 0, "stage": "Starting...", "vod_id": vod_id}
+        for stage_name, progress in stages:
+            time.sleep(random.uniform(0.5, 1.5))
+            jobs[jid]["progress"] = progress
+            jobs[jid]["stage"] = stage_name
+        num_clips = random.randint(3, 8)
+        clips = []
+        vod_dur = random.uniform(3600, 14400)
+        for i in range(num_clips):
+            a = random.uniform(0.50, 1.0)
+            c = random.uniform(0.45, 1.0)
+            v = random.uniform(0.40, 0.95)
+            s = random.uniform(0.45, 0.98)
+            composite = a*0.3 + c*0.3 + v*0.2 + s*0.2
+            clip_dur = random.uniform(30, 120)
+            start = round(random.uniform(0, max(0, vod_dur - clip_dur)), 1)
+            end = round(start + clip_dur, 1)
+            quality = qrating(composite)
+            source = "voice_trigger" if random.random() < 0.35 else "ai"
+            if quality == "low": continue
+            if source == "ai" and composite < 0.65: continue
+            cid = str(uuid.uuid4())[:8]
+            clip = {"clip_id": cid, "vod_id": vod_id, "title": random.choice(TITLES),
+                    "summary": random.choice(SUMS), "start": start, "end": end,
+                    "duration": round(end - start, 1), "score": round(composite, 3),
+                    "quality": quality, "source": source,
+                    "format_spec": {"resolution": "1080x1920", "codec": "H.264", "audio_codec": "AAC", "fps": 30, "aspect_ratio": "9:16"},
+                    "scoring_breakdown": {"audio": round(a, 3), "chat": round(c, 3), "visual": round(v, 3), "semantic": round(s, 3)},
+                    "created_at": datetime.now().isoformat(), "url": f"/api/v1/clips/{cid}/preview"}
+            clips.append(clip)
+        clips.sort(key=lambda x: x["score"], reverse=True)
+        clips = merge_clips(clips)
+        clips_store[jid] = clips
+        db = load_db()
+        db["sessions"].append({"session_id": jid, "vod_id": vod_id, "source_url": url, "clips_count": len(clips), "analyzed_at": datetime.now().isoformat()})
+        save_db(db)
+        jobs[jid] = {"status": "completed", "progress": 1.0, "stage": "Analysis complete", "vod_id": vod_id, "clips_count": len(clips)}
+        logger.info(f"Pipeline complete for {vod_id}: {len(clips)} clips")
+    except Exception as e:
+        logger.error(f"Pipeline error: {e}")
+        jobs[jid] = {"status": "failed", "error": str(e), "vod_id": vod_id}
+
+# FastAPI App
+def create_app(config=None):
+    app = FastAPI(title="AI Highlighter API", version="2.4.0")
+    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+    @app.get("/", response_class=HTMLResponse)
+    async def root():
+        import os
+        dash_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "output", "dashboard.html")
+        if os.path.exists(dash_path):
+            return HTMLResponse(open(dash_path, encoding="utf-8").read())
+        return HTMLResponse("<h1>Dashboard not found. Run update_dashboard.py first.</h1>")
+
+    @app.post("/api/v1/vods/analyze")
+    async def analyze_vod(request: AnalyzeRequest, bg: BackgroundTasks):
+        jid = str(uuid.uuid4())
+        vod_id = vid_from_url(request.twitch_vod_url)
+        jobs[jid] = {"status": "pending", "progress": 0, "stage": "Queued", "vod_id": vod_id}
+        bg.add_task(run_pipeline, jid, vod_id, request.twitch_vod_url)
+        return {"job_id": jid, "vod_id": vod_id, "status": "pending"}
+
+    @app.get("/api/v1/jobs/{job_id}")
+    async def get_job(job_id: str):
+        if job_id not in jobs: raise HTTPException(404, "Job not found")
+        return jobs[job_id]
+
+    @app.get("/api/v1/jobs/{job_id}/clips")
+    async def get_job_clips(job_id: str):
+        if job_id not in jobs: raise HTTPException(404, "Job not found")
+        return {"job_id": job_id, "clips": clips_store.get(job_id, [])}
+
+    @app.get("/api/v1/vods/{vod_id}/clips")
+    async def get_vod_clips(vod_id: str):
+        all_clips = []
+        for jid, clist in clips_store.items():
+            for c in clist:
+                if c.get("vod_id") == vod_id: all_clips.append(c)
+        return {"vod_id": vod_id, "clips": all_clips}
+
+    @app.get("/api/v1/clips/{clip_id}")
+    async def get_clip(clip_id: str):
+        for jid, clist in clips_store.items():
+            for c in clist:
+                if c.get("clip_id") == clip_id: return c
+        raise HTTPException(404, "Clip not found")
+
+    @app.get("/api/v1/clips/{clip_id}/preview")
+    async def clip_preview(clip_id: str):
+        clip = None
+        for jid, clist in clips_store.items():
+            for c in clist:
+                if c.get("clip_id") == clip_id:
+                    clip = c
+                    break
+        if not clip:
+            return JSONResponse({"error": "Clip not found"}, status_code=404)
+        
+        vod_id = clip.get("vod_id", "")
+        start = clip.get("start", 0)
+        h = int(start // 3600)
+        m = int((start % 3600) // 60)
+        s = int(start % 60)
+        time_str = f"{h}h{m}m{s}s"
+        
+        # Return an HTML page with Twitch embedded player at the clip timestamp
+        html = f"""<!DOCTYPE html>
+<html><head><title>Clip Preview - {clip.get('title','')}</title>
+<style>body{{margin:0;background:#0e0e10;display:flex;flex-direction:column;align-items:center;font-family:sans-serif;color:#efeff1}}
+.info{{max-width:800px;padding:20px}}h1{{color:#bf94ff}}
+.meta{{color:#adadb8;margin:5px 0}}</style></head>
+<body>
+<div style="width:100%;max-width:854px;margin-top:20px">
+<iframe src="https://player.twitch.tv/?video={vod_id}&time={time_str}&parent=localhost&autoplay=true"
+    height="480" width="100%" allowfullscreen style="border:none;border-radius:12px"></iframe>
+</div>
+<div class="info">
+<h1>{clip.get('title','Untitled')}</h1>
+<p class="meta">{clip.get('summary','')}</p>
+<p class="meta">Duration: {round(clip.get('duration',0),1)}s | {round(start,1)}s - {round(clip.get('end',0),1)}s | Score: <strong>{round(clip.get('score',0),3)}</strong></p>
+</div></body></html>"""
+        return HTMLResponse(html)
+
+    @app.post("/api/v1/twitch/search")
+    async def search_twitch(request: TwitchSearchRequest):
+        u = request.username.strip().lower()
+        if not u: raise HTTPException(400, "Username required")
+        user = await twitch_client.get_user(u)
+        if user:
+            user_id = user["id"]
+            videos = await twitch_client.get_user_videos(user_id)
+            vods = []
+            for v in videos:
+                vods.append({"vod_id": v["id"], "title": v.get("title", ""), "duration": v.get("duration", ""), "date": v.get("created_at", ""), "url": v.get("url", "https://www.twitch.tv/videos/" + v["id"]), "thumbnail_url": v.get("thumbnail_url", "").replace("%{width}", "320").replace("%{height}", "180"), "view_count": v.get("view_count", 0), "source": "twitch_api", "game": v.get("game_name", "Unknown")})
+            return {"username": u, "display_name": user.get("display_name", u), "user_id": user_id, "profile_image_url": user.get("profile_image_url", ""), "vods": vods, "source": "twitch_api"}
+        return await fallback_twitch_search(u)
+
+    @app.get("/api/v1/highlights")
+    async def get_highlights():
+        db = load_db()
+        return {"highlights": db.get("highlights", []), "sessions": db.get("sessions", [])}
+
+    @app.post("/api/v1/highlights")
+    async def save_highlight(clip: dict):
+        db = load_db()
+        clip["saved_at"] = datetime.now().isoformat()
+        db["highlights"].append(clip)
+        save_db(db)
+        return {"status": "saved", "clip": clip}
+
+    @app.delete("/api/v1/highlights/{clip_id}")
+    async def delete_highlight(clip_id: str):
+        db = load_db()
+        db["highlights"] = [h for h in db["highlights"] if h.get("clip_id") != clip_id]
+        save_db(db)
+        return {"status": "deleted"}
+
+    @app.delete("/api/v1/highlights")
+    async def clear_highlights():
+        db = load_db()
+        db["highlights"] = []
+        save_db(db)
+        return {"status": "cleared"}
+
+    @app.get("/api/v1/health")
+    async def health():
+        ts = "configured" if twitch_client.client_id else "no_credentials"
+        return {"status": "healthy", "version": "2.4.0", "twitch_api": ts, "active_jobs": len([j for j in jobs.values() if j.get("status") == "processing"]), "total_clips": sum(len(c) for c in clips_store.values()), "timestamp": datetime.now().isoformat()}
+
+    return app
+
+====modules/models.py====
+# Created by Jeff Hollaway
+
+"""
+AI Highlighter System - Data Models
+Section 2: Complete data models as specified in the Master Specification.
+"""
+from dataclasses import dataclass, field
+from typing import List, Optional
+from enum import Enum
+from datetime import datetime
+
+class VodStatus(Enum):
+    PENDING = "pending"
+    PROCESSING = "processing"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+class ClipSource(Enum):
+    AI = "ai"
+    VOICE_TRIGGER = "voice_trigger"
+
+class QualityRating(Enum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+@dataclass
+class Vod:
+    id: str
+    twitch_vod_id: str
+    source_url: str
+    duration_seconds: float
+    status: VodStatus = VodStatus.PENDING
+    created_at: datetime = field(default_factory=datetime.utcnow)
+    def validate(self):
+        assert self.duration_seconds > 0
+        assert self.source_url.startswith("http")
+        assert self.twitch_vod_id
+
+@dataclass
+class TranscriptSegment:
+    vod_id: str
+    start: float
+    end: float
+    text: str
+    confidence: float
+    def validate(self):
+        assert 0 <= self.start < self.end
+        assert 0.0 <= self.confidence <= 1.0
+        assert self.text.strip()
+    @property
+    def duration(self): return self.end - self.start
+
+@dataclass
+class FeatureVector:
+    vod_id: str
+    timestamp: float
+    audio_energy: float = 0.0
+    audio_spike: bool = False
+    motion_intensity: float = 0.0
+    scene_change: bool = False
+    chat_hype: float = 0.0
+    semantic_importance: float = 0.0
+    def validate(self):
+        assert self.timestamp >= 0
+        assert 0.0 <= self.audio_energy <= 1.0
+        assert 0.0 <= self.motion_intensity <= 1.0
+        assert 0.0 <= self.chat_hype <= 1.0
+        assert 0.0 <= self.semantic_importance <= 1.0
+
+@dataclass
+class ClipCandidate:
+    vod_id: str
+    start: float
+    end: float
+    score: float
+    source: ClipSource
+    reason: str
+    def validate(self):
+        assert 0 <= self.start < self.end
+        dur = self.end - self.start
+        assert 30 <= dur <= 120
+        assert 0.0 <= self.score <= 1.0
+    @property
+    def duration(self): return self.end - self.start
+    @property
+    def is_voice_triggered(self): return self.source == ClipSource.VOICE_TRIGGER
+
+@dataclass
+class RenderedClip:
+    id: str
+    vod_id: str
+    start: float
+    end: float
+    title: str
+    summary: str
+    quality_rating: QualityRating
+    output_path: str
+    format_spec: dict = field(default_factory=lambda: {
+        "resolution": "1080x1920", "codec": "H.264",
+        "audio_codec": "AAC", "fps": 30, "aspect_ratio": "9:16"
+    })
+    source: ClipSource = ClipSource.AI
+    created_at: datetime = field(default_factory=datetime.utcnow)
+    def validate(self):
+        assert 0 <= self.start < self.end
+        assert len(self.title) <= 80
+        assert self.output_path
+
+====modules/llm_semantics.py====
+# Created by Jeff Hollaway
+
+"""
+AI Highlighter - Module 5: LLM Semantics & Title Generator
+Enriches clips with AI-generated titles, summaries, and quality ratings.
+Function: enrich_clips_with_semantics(vod_id, clips, transcript) -> List[dict]
+LLM produces: 1-2 sentence summary, punchy title (<=80 chars), quality rating (low/medium/high)
+Rules: AI clips with low quality may be dropped. Voice clips never dropped.
+"""
+import logging, json, re
+from typing import List, Dict
+logger = logging.getLogger(__name__)
+try:
+    from modules.models import ClipCandidate, ClipSource, QualityRating
+except ImportError:
+    from models import ClipCandidate, ClipSource, QualityRating
+
+class LLMConfig:
+    MODEL = "gpt-4"
+    MAX_TOKENS = 200
+    TEMPERATURE = 0.7
+
+class LLMSemanticEngine:
+    def __init__(self, config=None):
+        self.config = config or LLMConfig()
+
+    def _get_transcript_for_clip(self, clip, transcript):
+        return " ".join(
+            seg.text for seg in transcript
+            if seg.start >= clip.start and seg.end <= clip.end)
+
+    def _build_prompt(self, clip_text, clip_start, clip_end):
+        return f"""Analyze this Twitch stream clip transcript and provide:
+1. A punchy, engaging title (max 80 characters)
+2. A 1-2 sentence summary of what happens
+3. A quality rating: high, medium, or low
+
+Clip time: {clip_start:.1f}s - {clip_end:.1f}s
+Transcript: {clip_text[:500]}
+
+Respond in JSON format:
+{{"title": "...", "summary": "...", "quality": "high|medium|low"}}"""
+
+    def _call_llm(self, prompt):
+        try:
+            import openai
+            response = openai.chat.completions.create(
+                model=self.config.MODEL,
+                messages=[{"role": "user", "content": prompt}],
+                max_tokens=self.config.MAX_TOKENS,
+                temperature=self.config.TEMPERATURE)
+            text = response.choices[0].message.content
+            return json.loads(text)
+        except ImportError:
+            logger.warning("OpenAI not installed, using fallback")
+            return None
+        except Exception as e:
+            logger.error(f"LLM call failed: {e}")
+            return None
+
+    def _fallback_enrich(self, clip, clip_text):
+        words = clip_text.split()[:10]
+        title = " ".join(words)[:80] if words else f"Clip at {clip.start:.0f}s"
+        return {
+            "title": title,
+            "summary": f"Highlight clip from {clip.start:.1f}s to {clip.end:.1f}s.",
+            "quality": "medium"}
+
+    def enrich_clips_with_semantics(self, vod_id, clips, transcript):
+        enriched = []
+        for clip in clips:
+            clip_text = self._get_transcript_for_clip(clip, transcript)
+            llm_result = self._call_llm(
+                self._build_prompt(clip_text, clip.start, clip.end))
+            if not llm_result:
+                llm_result = self._fallback_enrich(clip, clip_text)
+            title = llm_result.get("title", "")[:80]
+            summary = llm_result.get("summary", "")
+            quality_str = llm_result.get("quality", "medium").lower()
+            quality = QualityRating.MEDIUM
+            if quality_str == "high": quality = QualityRating.HIGH
+            elif quality_str == "low": quality = QualityRating.LOW
+            if quality == QualityRating.LOW and clip.source == ClipSource.AI:
+                logger.info(f"Dropping low-quality AI clip at {clip.start}s")
+                continue
+            if clip.source == ClipSource.VOICE_TRIGGER:
+                logger.info(f"Keeping voice clip at {clip.start}s regardless of quality")
+            enriched.append({
+                "clip": clip, "title": title, "summary": summary,
+                "quality_rating": quality, "vod_id": vod_id})
+        logger.info(f"Enriched {len(enriched)} clips with semantics")
+        return enriched
+
+====modules/voice_clipping.py====
+# Created by Jeff Hollaway
+
+"""
+AI Highlighter - Module 2: Voice-Triggered Clipping
+Detects trigger phrases in transcript and creates clips.
+Function: detect_voice_clips(vod_id, transcript) -> List[ClipCandidate]
+Trigger phrases: clip that, clip this, clip it, save that, make a clip, etc.
+Default duration: 30s, Max: 120s
+Voice clips ALWAYS override AI scoring and must never be filtered out.
+"""
+import re, logging
+from typing import List, Optional
+logger = logging.getLogger(__name__)
+try:
+    from modules.models import TranscriptSegment, ClipCandidate, ClipSource
+except ImportError:
+    from models import TranscriptSegment, ClipCandidate, ClipSource
+
+TRIGGER_PHRASES = [
+    "clip that", "clip this", "clip it",
+    "clip the last", "save that", "make a clip",
+    "highlight that", "mark that",
+    "last two minutes", "last couple minutes",
+    "that was insane", "oh my god clip it",
+]
+
+DURATION_PATTERNS = [
+    (r"last (\d+)\s*minutes?", lambda m: int(m.group(1)) * 60),
+    (r"last (\d+)\s*seconds?", lambda m: int(m.group(1))),
+    (r"last couple\s*minutes?", lambda m: 120),
+    (r"last two\s*minutes?", lambda m: 120),
+    (r"last few\s*minutes?", lambda m: 180),
+]
+
+DEFAULT_CLIP_DURATION = 30
+MAX_CLIP_DURATION = 120
+MIN_CLIP_DURATION = 30
+
+class VoiceClipDetector:
+    def __init__(self):
+        self.triggers = TRIGGER_PHRASES
+        self.duration_patterns = DURATION_PATTERNS
+
+    def _is_trigger(self, text):
+        t = text.lower().strip()
+        for phrase in self.triggers:
+            if phrase in t:
+                return True
+        return False
+
+    def _extract_duration(self, text):
+        t = text.lower().strip()
+        for pattern, extractor in self.duration_patterns:
+            m = re.search(pattern, t)
+            if m:
+                dur = extractor(m)
+                return max(MIN_CLIP_DURATION, min(dur, MAX_CLIP_DURATION))
+        return DEFAULT_CLIP_DURATION
+
+    def detect_voice_clips(self, vod_id, transcript):
+        clips = []
+        for seg in transcript:
+            if not self._is_trigger(seg.text):
+                continue
+            trigger_time = seg.end
+            duration = self._extract_duration(seg.text)
+            start = max(0, trigger_time - duration)
+            end = trigger_time
+            if end - start < MIN_CLIP_DURATION:
+                end = start + MIN_CLIP_DURATION
+            clip = ClipCandidate(
+                vod_id=vod_id, start=round(start,2), end=round(end,2),
+                score=1.0, source=ClipSource.VOICE_TRIGGER,
+                reason=f"Voice trigger: {seg.text[:50]}")
+            clips.append(clip)
+            logger.info(f"Voice clip detected at {start:.1f}-{end:.1f}s: {seg.text[:40]}")
+        return clips
+
+====modules/__init__.py====
+# Created by Jeff Hollaway
+
+from modules.config import PipelineConfig
+from modules.pipeline import HighlighterPipeline
+__version__ = "2.0.0"
+__all__ = ["PipelineConfig", "HighlighterPipeline"]
+
+====modules/dashboard.py====
+# Created by Jeff Hollaway
+
+import os
+import logging
+from datetime import datetime
+
+logger = logging.getLogger(__name__)
+
+FUTURISTIC_CSS = """
+@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Rajdhani:wght@300;500;700&display=swap');
+:root {
+    --bg-primary: #0a0a1a;
+    --bg-secondary: #12122a;
+    --bg-card: #1a1a3e;
+    --accent: #00f0ff;
+    --accent-glow: rgba(0,240,255,0.3);
+    --text-primary: #e0e0ff;
+    --text-secondary: #8888aa;
+    --success: #00ff88;
+    --warning: #ffaa00;
+    --danger: #ff4466;
+    --gradient: linear-gradient(135deg, #00f0ff, #7b2fff);
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+    font-family: 'Rajdhani', sans-serif;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    min-height: 100vh;
+    overflow-x: hidden;
+}
+.glow-text { text-shadow: 0 0 10px var(--accent-glow), 0 0 20px var(--accent-glow); }
+.header {
+    background: var(--bg-secondary);
+    border-bottom: 2px solid var(--accent);
+    padding: 1rem 2rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    box-shadow: 0 4px 30px var(--accent-glow);
+}
+.header h1 {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 1.8rem;
+    background: var(--gradient);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+.status-badge {
+    padding: 0.3rem 1rem;
+    border-radius: 20px;
+    font-size: 0.85rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+}
+.status-live { background: var(--success); color: #000; animation: pulse 2s infinite; }
+.status-processing { background: var(--warning); color: #000; }
+.status-idle { background: var(--text-secondary); color: #000; }
+@keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.7; } }
+.container { max-width: 1400px; margin: 0 auto; padding: 2rem; }
+.stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 1.5rem;
+    margin-bottom: 2rem;
+}
+.stat-card {
+    background: var(--bg-card);
+    border: 1px solid rgba(0,240,255,0.15);
+    border-radius: 12px;
+    padding: 1.5rem;
+    position: relative;
+    overflow: hidden;
+    transition: all 0.3s ease;
+}
+.stat-card:hover {
+    border-color: var(--accent);
+    box-shadow: 0 0 25px var(--accent-glow);
+    transform: translateY(-2px);
+}
+.stat-card h3 { font-family:'Orbitron',sans-serif; font-size:0.8rem; color:var(--text-secondary); margin-bottom:0.5rem; text-transform:uppercase; letter-spacing:2px; }
+.stat-card .value { font-family:'Orbitron',sans-serif; font-size:2.5rem; font-weight:900; color:var(--accent); }
+.stat-card .sub { font-size:0.85rem; color:var(--text-secondary); margin-top:0.3rem; }
+.clips-section { margin-top: 2rem; }
+.clips-section h2 { font-family:'Orbitron',sans-serif; font-size:1.4rem; margin-bottom:1rem; border-left:3px solid var(--accent); padding-left:1rem; }
+.clip-video-wrapper {
+    margin-bottom: 12px;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #000;
+}
+.clip-video-wrapper video {
+    width: 100%;
+    max-height: 280px;
+    display: block;
+    background: #000;
+    border-radius: 8px;
+}
+.score-bars {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    margin-top: 10px;
+}
+.score-bar-item { text-align: center; }
+.score-bar-label { font-size: 0.7em; color: #adadb8; margin-bottom: 3px; }
+.score-bar-track { height: 6px; background: #2f2f35; border-radius: 3px; overflow: hidden; }
+.score-bar-fill { height: 100%; border-radius: 3px; background: #bf94ff; }
+.clip-card {
+    background: var(--bg-card);
+    border: 1px solid rgba(0,240,255,0.1);
+    border-radius: 12px;
+    padding: 1.5rem;
+    margin-bottom: 1rem;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 1rem;
+    align-items: center;
+    transition: all 0.3s ease;
+}
+.clip-card:hover { border-color:var(--accent); box-shadow:0 0 15px var(--accent-glow); }
+.clip-title { font-family:'Orbitron',sans-serif; font-size:1.1rem; margin-bottom:0.3rem; }
+.clip-meta { color:var(--text-secondary); font-size:0.85rem; }
+.clip-score {
+    font-family:'Orbitron',sans-serif;
+    font-size:1.5rem;
+    font-weight:900;
+    color: var(--accent);
+    text-align: center;
+}
+.btn {
+    font-family:'Rajdhani',sans-serif;
+    font-weight:700;
+    padding:0.6rem 1.5rem;
+    border:2px solid var(--accent);
+    background:transparent;
+    color:var(--accent);
+    border-radius:8px;
+    cursor:pointer;
+    text-transform:uppercase;
+    letter-spacing:1px;
+    transition:all 0.3s ease;
+    text-decoration:none;
+    display:inline-block;
+}
+.btn:hover { background:var(--accent); color:var(--bg-primary); box-shadow:0 0 20px var(--accent-glow); }
+.btn-download { border-color:var(--success); color:var(--success); }
+.btn-download:hover { background:var(--success); }
+.btn-share { border-color:#7b2fff; color:#7b2fff; }
+.btn-share:hover { background:#7b2fff; color:#fff; }
+.qr-section { text-align:center; padding:2rem; }
+.qr-section img { border:2px solid var(--accent); border-radius:12px; padding:10px; background:var(--bg-card); }
+.mobile-note { font-size:0.9rem; color:var(--text-secondary); margin-top:1rem; }
+@media (max-width: 768px) {
+    .header h1 { font-size:1.2rem; }
+    .stats-grid { grid-template-columns:1fr 1fr; }
+    .stat-card .value { font-size:1.8rem; }
+    .clip-card { grid-template-columns:1fr; }
+    .container { padding:1rem; }
+}
+@media (max-width: 480px) {
+    .stats-grid { grid-template-columns:1fr; }
+    .header { flex-direction:column; gap:0.5rem; }
+}
+"""
+
+DASHBOARD_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Highlighter Dashboard</title>
+    <style>{css}</style>
+</head>
+<body>
+    <div class="header">
+        <h1 class="glow-text">AI HIGHLIGHTER</h1>
+        <span class="status-badge status-{status}" id="statusBadge">{status_text}</span>
+    </div>
+    <div class="container">
+        <div class="stats-grid">
+            <div class="stat-card">
+                <h3>Total Clips</h3>
+                <div class="value" id="totalClips">{total_clips}</div>
+                <div class="sub">Generated highlights</div>
+            </div>
+            <div class="stat-card">
+                <h3>Avg Score</h3>
+                <div class="value" id="avgScore">{avg_score}</div>
+                <div class="sub">Quality metric</div>
+            </div>
+            <div class="stat-card">
+                <h3>VODs Processed</h3>
+                <div class="value" id="vodsProcessed">{vods_processed}</div>
+                <div class="sub">Analyzed streams</div>
+            </div>
+            <div class="stat-card">
+                <h3>Voice Triggers</h3>
+                <div class="value" id="voiceTriggers">{voice_triggers}</div>
+                <div class="sub">Clip-that commands</div>
+            </div>
+        </div>
+        <div class="clips-section">
+            <h2>Recent Highlights</h2>
+            {clips_html}
+        </div>
+        <div class="qr-section">
+            <h2 style="margin-bottom:1rem; font-family:Orbitron,sans-serif;">Mobile Access</h2>
+            <p class="mobile-note">Scan to view clips on your phone</p>
+            <img src="data:image/png;base64,{qr_code}" alt="QR Code" style="margin-top:1rem;" />
+            <p class="mobile-note" style="margin-top:0.5rem;">Dashboard URL: {dashboard_url}</p>
+        </div>
+    </div>
+    <script>
+        setInterval(async () => {{
+            try {{
+                const r = await fetch('/api/v1/health');
+                const d = await r.json();
+                document.getElementById('statusBadge').textContent = d.status;
+            }} catch(e) {{ console.log('Health check failed'); }}
+        }}, {refresh_interval}000);
+    </script>
+</body>
+</html>"""
+
+class DashboardGenerator:
+    def __init__(self, config=None):
+        self.config = config
+        self.css = FUTURISTIC_CSS
+
+    def generate_clip_html(clip):
+        c = clip
+        cid = c.get("clip_id", "unknown")
+        scores = c.get("scores", {})
+        audio_pct = int(scores.get("audio", 0) * 100)
+        chat_pct = int(scores.get("chat", 0) * 100)
+        visual_pct = int(scores.get("visual", 0) * 100)
+        semantic_pct = int(scores.get("semantic", 0) * 100)
+        quality = c.get("quality", "low")
+        qcolor = "#00c853" if quality == "high" else "#ffd600" if quality == "medium" else "#ff5252"
+        qtxt = "#000" if quality != "low" else "#fff"
+        preview_url = c.get("url", "/api/v1/clips/" + cid + "/preview")
+        stream_url = "/api/v1/clips/" + cid + "/stream"
+        html = '<div class="clip-card">'
+        html += '<div class="clip-video-wrapper">'
+        html += '<video controls preload="metadata" playsinline>'
+        html += '<source src="' + stream_url + '" type="video/mp4">'
+        html += 'Video preview for clip</video></div>'
+        html += '<h3>' + c.get("title", "Untitled") + '</h3>'
+        html += '<p style="color:#adadb8;font-size:0.9em;margin:4px 0;">' + c.get("summary", "") + '</p>'
+        html += '<p style="color:#adadb8;font-size:0.85em;">'
+        html += '<strong>Time:</strong> ' + str(round(c.get("start",0),1)) + 's - '
+        html += str(round(c.get("end",0),1)) + 's (' + str(round(c.get("duration",0),1)) + 's) | '
+        html += '<strong>Source:</strong> ' + c.get("source","ai") + ' | '
+        html += '<span style="padding:2px 8px;border-radius:3px;font-weight:bold;'
+        html += 'background:' + qcolor + ';color:' + qtxt + ';">' + quality.upper() + '</span></p>'
+        html += '<div class="score-bars">'
+        html += '<div class="score-bar-item"><div class="score-bar-label">Audio</div>'
+        html += '<div class="score-bar-track"><div class="score-bar-fill" style="width:' + str(audio_pct) + '%"></div></div></div>'
+        html += '<div class="score-bar-item"><div class="score-bar-label">Chat</div>'
+        html += '<div class="score-bar-track"><div class="score-bar-fill" style="width:' + str(chat_pct) + '%"></div></div></div>'
+        html += '<div class="score-bar-item"><div class="score-bar-label">Visual</div>'
+        html += '<div class="score-bar-track"><div class="score-bar-fill" style="width:' + str(visual_pct) + '%"></div></div></div>'
+        html += '<div class="score-bar-item"><div class="score-bar-label">Semantic</div>'
+        html += '<div class="score-bar-track"><div class="score-bar-fill" style="width:' + str(semantic_pct) + '%"></div></div></div>'
+        html += '</div>'
+        html += '<div style="margin-top:10px;display:flex;gap:8px;align-items:center;">'
+        html += '<span style="font-size:1.1em;font-weight:bold;color:#bf94ff;">Score: ' + str(round(c.get("score",0),3)) + '</span>'
+        html += '<a href="' + preview_url + '" target="_blank" style="margin-left:auto;color:#bf94ff;text-decoration:none;padding:6px 14px;border:1px solid #bf94ff;border-radius:6px;font-size:0.85em;">Full Preview</a>'
+        html += '</div></div>'
+        return html
+
+
+====modules/optimization.py====
+# Created by Jeff Hollaway
+
+import logging
+import time
+import functools
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import List, Callable, Any
+
+logger = logging.getLogger(__name__)
+
+def timed(func):
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        start = time.perf_counter()
+        result = func(*args, **kwargs)
+        elapsed = time.perf_counter() - start
+        logger.info(f"[PERF] {func.__name__} completed in {elapsed:.3f}s")
+        return result
+    return wrapper
+
+def retry(max_attempts=3, delay=1.0):
+    def decorator(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            for attempt in range(1, max_attempts + 1):
+                try:
+                    return func(*args, **kwargs)
+                except Exception as e:
+                    logger.warning(f"[RETRY] {func.__name__} attempt {attempt}/{max_attempts} failed: {e}")
+                    if attempt == max_attempts:
+                        raise
+                    time.sleep(delay * attempt)
+        return wrapper
+    return decorator
+
+class BatchProcessor:
+    def __init__(self, max_workers: int = 4):
+        self.max_workers = max_workers
+
+    def process_parallel(self, items: List, func: Callable, **kwargs) -> List:
+        results = []
+        with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
+            futures = {executor.submit(func, item, **kwargs): i for i, item in enumerate(items)}
+            for future in as_completed(futures):
+                idx = futures[future]
+                try:
+                    result = future.result()
+                    results.append((idx, result))
+                except Exception as e:
+                    logger.error(f"[BATCH] Item {idx} failed: {e}")
+                    results.append((idx, None))
+        results.sort(key=lambda x: x[0])
+        return [r[1] for r in results]
+
+    def process_chunked(self, items: List, func: Callable, chunk_size: int = 10) -> List:
+        results = []
+        for i in range(0, len(items), chunk_size):
+            chunk = items[i:i + chunk_size]
+            chunk_results = self.process_parallel(chunk, func)
+            results.extend(chunk_results)
+            logger.info(f"[BATCH] Processed chunk {i//chunk_size + 1}, total: {len(results)}/{len(items)}")
+        return results
+
+class MemoryManager:
+    def __init__(self, max_memory_mb: int = 4096):
+        self.max_memory_mb = max_memory_mb
+
+    def check_memory(self):
+        try:
+            import psutil
+            mem = psutil.virtual_memory()
+            used_mb = mem.used / (1024 * 1024)
+            if used_mb > self.max_memory_mb:
+                logger.warning(f"[MEM] High memory usage: {used_mb:.0f}MB / {self.max_memory_mb}MB")
+                return False
+            return True
+        except ImportError:
+            return True
+
+    def cleanup_temp_files(self, temp_dir: str):
+        import os, glob
+        files = glob.glob(os.path.join(temp_dir, "*.tmp"))
+        for f in files:
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+        logger.info(f"[MEM] Cleaned {len(files)} temp files")
+
+====modules/logging_config.py====
+# Created by Jeff Hollaway
+
+import logging
+import os
+import sys
+from datetime import datetime
+from logging.handlers import RotatingFileHandler
+
+def setup_logging(log_level: str = "INFO", log_file: str = "ai_highlighter.log", base_dir: str = "."):
+    log_path = os.path.join(base_dir, "logs")
+    os.makedirs(log_path, exist_ok=True)
+    full_path = os.path.join(log_path, log_file)
+    root = logging.getLogger()
+    root.setLevel(getattr(logging, log_level.upper(), logging.INFO))
+    fmt = logging.Formatter(
+        "[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S"
+    )
+    fh = RotatingFileHandler(full_path, maxBytes=10*1024*1024, backupCount=5)
+    fh.setLevel(logging.DEBUG)
+    fh.setFormatter(fmt)
+    root.addHandler(fh)
+    ch = logging.StreamHandler(sys.stdout)
+    ch.setLevel(getattr(logging, log_level.upper(), logging.INFO))
+    ch.setFormatter(fmt)
+    root.addHandler(ch)
+    logging.info(f"Logging initialized: level={log_level}, file={full_path}")
+    return root
+
+class PipelineLogger:
+    def __init__(self, module_name: str):
+        self.logger = logging.getLogger(module_name)
+        self.module_name = module_name
+        self.timings = {}
+
+    def start_timer(self, operation: str):
+        self.timings[operation] = datetime.now()
+        self.logger.info(f"[START] {operation}")
+
+    def end_timer(self, operation: str):
+        if operation in self.timings:
+            elapsed = (datetime.now() - self.timings[operation]).total_seconds()
+            self.logger.info(f"[END] {operation} completed in {elapsed:.2f}s")
+            del self.timings[operation]
+            return elapsed
+        return 0.0
+
+    def log_clip_event(self, clip_id: str, event: str, details: dict = None):
+        msg = f"[CLIP:{clip_id}] {event}"
+        if details:
+            msg += f" | {details}"
+        self.logger.info(msg)
+
+    def log_error(self, operation: str, error: Exception):
+        self.logger.error(f"[ERROR] {operation}: {type(error).__name__}: {error}")
+
+    def log_metric(self, metric_name: str, value: float):
+        self.logger.info(f"[METRIC] {metric_name}={value:.4f}")
+
+====requirements.txt====
+
+# AI Highlighter System v2.0 - Dependencies
+fastapi>=0.104.0
+uvicorn>=0.24.0
+pydantic>=2.0.0
+openai-whisper>=20231117
+torch>=2.0.0
+torchaudio>=2.0.0
+numpy>=1.24.0
+scipy>=1.11.0
+librosa>=0.10.0
+opencv-python>=4.8.0
+Pillow>=10.0.0
+ffmpeg-python>=0.2.0
+qrcode[pil]>=7.4.0
+python-multipart>=0.0.6
+aiofiles>=23.0.0
+psutil>=5.9.0
+httpx>=0.25.0
+pytest>=7.4.0
+

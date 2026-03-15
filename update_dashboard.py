@@ -58,7 +58,7 @@ body{background:#0a0a1a;color:#e0e0ff;font-family:Rajdhani,sans-serif;min-height
 </style>
 </head>
 <body>
-<div class="header"><h1>AI HIGHLIGHTER</h1><div style="color:#00ff88;font-size:14px">SYSTEM ONLINE</div></div>
+<div class="header"><h1>AI HIGHLIGHTER 2.4</h1><div style="color:#00ff88;font-size:14px">SYSTEM ONLINE</div></div>
 <div class="container">
 <div class="search-section">
 <h2>SEARCH TWITCH VODs</h2>
@@ -137,7 +137,7 @@ const cl=document.getElementById("clipsList");cl.innerHTML="";
 const colors=["#00f0ff","#00ff88","#ff006e","#ffaa00","#aa44ff"];
 clips.forEach((c,i)=>{const pct=Math.round((c.score||0)*100);const qc=c.quality==="high"?"high":c.quality==="medium"?"medium":"";
 const card=document.createElement("div");card.className="clip-card";
-card.innerHTML='<h3>'+(c.title||"Clip "+(i+1))+'</h3><div class="clip-meta"><span>Start: '+fmtTime(c.start)+'</span><span>End: '+fmtTime(c.end)+'</span><span>Duration: '+Math.round(c.end-c.start)+'s</span>'+(c.source==="voice_trigger"?'<span class="voice">VOICE TRIGGER</span>':'<span>AI DETECTED</span>')+'<span class="'+qc+'">'+((c.quality||"medium")+" quality").toUpperCase()+'</span></div><div class="summary">'+(c.summary||"")+'</div><div class="score-bar"><span class="score-label">'+pct+'%</span><div class="bar"><div class="bar-fill" style="width:'+pct+'%;background:'+colors[i%colors.length]+'"></div></div></div>';
+card.innerHTML='<h3>'+(c.title||"Clip "+(i+1))+'</h3><div class="clip-preview" style="margin-bottom:10px"><video controls preload="metadata" playsinline style="width:100%;max-height:300px;border-radius:8px;background:#000"><source src="' + (c.url || "/api/v1/clips/" + c.clip_id + "/preview") + '" type="video/mp4"></video></div><div class="clip-meta"><span>Start: '+fmtTime(c.start)+'</span><span>End: '+fmtTime(c.end)+'</span><span>Duration: '+Math.round(c.end-c.start)+'s</span>'+(c.source==="voice_trigger"?'<span class="voice">VOICE TRIGGER</span>':'<span>AI DETECTED</span>')+'<span class="'+qc+'">'+((c.quality||"medium")+" quality").toUpperCase()+'</span></div><div class="summary">'+(c.summary||"")+'</div><div class="score-bar"><span class="score-label">'+pct+'%</span><div class="bar"><div class="bar-fill" style="width:'+pct+'%;background:'+colors[i%colors.length]+'"></div></div></div>';
 cl.appendChild(card)});
 rs.scrollIntoView({behavior:"smooth"});
 }catch(e){log("Error: "+e.message)}}
